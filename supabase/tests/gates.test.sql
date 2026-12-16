@@ -1,0 +1,304 @@
+-- Database tests for gates, roles, Row Level Security and the audit log.
+-- Run with: supabase test db
+-- Everything runs in one transaction and is rolled back at the end.
+
+begin;
+
+create extension if not exists pgtap with schema extensions;
+
+select plan(36);
+
+-- ---------------------------------------------------------------------------
+-- Setup, as the database owner
+-- ---------------------------------------------------------------------------
+
+insert into auth.users (id, email, raw_user_meta_data) values
+  ('11111111-1111-1111-1111-111111111111', 'planner@example.test', '{"full_name": "Test Planner"}'),
+  ('22222222-2222-2222-2222-222222222222', 'director@example.test', '{"full_name": "Test Director"}');
+
+select is(
+  (select count(*)::int from public.profiles
+   where id in ('11111111-1111-1111-1111-111111111111', '22222222-2222-2222-2222-222222222222')),
+  2,
+  'A profile is created automatically for each new user'
+);
+
+select is(
+  (select role from public.profiles where id = '11111111-1111-1111-1111-111111111111'),
+  'planner'::public.app_role,
+  'New users start as planners'
+);
+
+select is(
+  (select full_name from public.profiles where id = '11111111-1111-1111-1111-111111111111'),
+  'Test Planner',
+  'The full name is copied to the profile'
+);
+
+update public.profiles set role = 'director' where id = '22222222-2222-2222-2222-222222222222';
+
+insert into public.sites (id, name, area, homes, stage) values
+  ('aaaaaaaa-0000-0000-0000-000000000001', 'Test Site One', 'Test Area', 10, 'land'),
+  ('aaaaaaaa-0000-0000-0000-000000000002', 'Test Site Two', 'Test Area', 10, 'build');
+
+insert into public.gate_checks (id, site_id, stage, label) values
+  ('bbbbbbbb-0000-0000-0000-000000000001', 'aaaaaaaa-0000-0000-0000-000000000001', 'land', 'First land check'),
+  ('bbbbbbbb-0000-0000-0000-000000000002', 'aaaaaaaa-0000-0000-0000-000000000001', 'land', 'Second land check'),
+  ('bbbbbbbb-0000-0000-0000-000000000003', 'aaaaaaaa-0000-0000-0000-000000000001', 'technical', 'Later check');
+
+-- ---------------------------------------------------------------------------
+-- A planner cannot approve a gate
+-- ---------------------------------------------------------------------------
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub": "11111111-1111-1111-1111-111111111111", "role": "authenticated"}', true);
+
+select is(
+  (public.approve_gate('aaaaaaaa-0000-0000-0000-000000000001') ->> 'ok')::boolean,
+  false,
+  'A planner cannot approve a gate'
+);
+
+select is(
+  (select stage from public.sites where id = 'aaaaaaaa-0000-0000-0000-000000000001'),
+  'land'::public.site_stage,
+  'The site stays in Land after a planner tries to approve'
+);
+
+-- ---------------------------------------------------------------------------
+-- A director cannot approve while checks are incomplete
+-- ---------------------------------------------------------------------------
+
+select set_config('request.jwt.claims', '{"sub": "22222222-2222-2222-2222-222222222222", "role": "authenticated"}', true);
+
+select is(
+  (public.approve_gate('aaaaaaaa-0000-0000-0000-000000000001') ->> 'ok')::boolean,
+  false,
+  'A director cannot approve a gate with incomplete checks'
+);
+
+select is(
+  (select stage from public.sites where id = 'aaaaaaaa-0000-0000-0000-000000000001'),
+  'land'::public.site_stage,
+  'The site stays in Land when checks are incomplete'
+);
+
+-- ---------------------------------------------------------------------------
+-- Refusals are logged
+-- ---------------------------------------------------------------------------
+
+reset role;
+
+select is(
+  (select count(*)::int from public.audit_log
+   where action = 'approve_gate_refused'
+     and site_id = 'aaaaaaaa-0000-0000-0000-000000000001'
+     and user_id = '11111111-1111-1111-1111-111111111111'),
+  1,
+  'The planner''s refused approval is in the audit log'
+);
+
+select is(
+  (select count(*)::int from public.audit_log
+   where action = 'approve_gate_refused'
+     and site_id = 'aaaaaaaa-0000-0000-0000-000000000001'
+     and user_id = '22222222-2222-2222-2222-222222222222'
+     and detail like '%not done%'),
+  1,
+  'The director''s refused approval is in the audit log with the reason'
+);
+
+-- ---------------------------------------------------------------------------
+-- set_gate_check
+-- ---------------------------------------------------------------------------
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub": "11111111-1111-1111-1111-111111111111", "role": "authenticated"}', true);
+
+select is(
+  (public.set_gate_check('bbbbbbbb-0000-0000-0000-000000000001', true) ->> 'ok')::boolean,
+  true,
+  'A planner can tick a check on the current stage'
+);
+
+select is(
+  (public.set_gate_check('bbbbbbbb-0000-0000-0000-000000000003', true) ->> 'ok')::boolean,
+  false,
+  'A check for a different stage is refused'
+);
+
+select is(
+  (select done from public.gate_checks where id = 'bbbbbbbb-0000-0000-0000-000000000003'),
+  false,
+  'The other stage''s check is unchanged'
+);
+
+select is(
+  (public.set_gate_check('bbbbbbbb-0000-0000-0000-000000000002', true) ->> 'ok')::boolean,
+  true,
+  'A planner can tick the second check'
+);
+
+reset role;
+
+select is(
+  (select done_by from public.gate_checks where id = 'bbbbbbbb-0000-0000-0000-000000000001'),
+  '11111111-1111-1111-1111-111111111111'::uuid,
+  'The check records who ticked it'
+);
+
+select is(
+  (select count(*)::int from public.audit_log
+   where site_id = 'aaaaaaaa-0000-0000-0000-000000000001'
+     and action in ('set_gate_check', 'set_gate_check_refused')),
+  3,
+  'Every set_gate_check call is in the audit log, including the refusal'
+);
+
+-- ---------------------------------------------------------------------------
+-- A director can approve when every check is done
+-- ---------------------------------------------------------------------------
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub": "22222222-2222-2222-2222-222222222222", "role": "authenticated"}', true);
+
+select is(
+  public.approve_gate('aaaaaaaa-0000-0000-0000-000000000001') ->> 'stage',
+  'planning',
+  'A director can approve a gate when every check is done'
+);
+
+select is(
+  (select stage from public.sites where id = 'aaaaaaaa-0000-0000-0000-000000000001'),
+  'planning'::public.site_stage,
+  'The site moves to Planning'
+);
+
+select is(
+  (public.approve_gate('aaaaaaaa-0000-0000-0000-000000000001') ->> 'ok')::boolean,
+  false,
+  'A director cannot approve a stage that has no checks'
+);
+
+select is(
+  (public.approve_gate('aaaaaaaa-0000-0000-0000-000000000002') ->> 'ok')::boolean,
+  false,
+  'A director cannot approve a site that is already in Build'
+);
+
+reset role;
+
+select is(
+  (select count(*)::int from public.audit_log
+   where action = 'approve_gate'
+     and site_id = 'aaaaaaaa-0000-0000-0000-000000000001'
+     and user_id = '22222222-2222-2222-2222-222222222222'),
+  1,
+  'The approval is in the audit log'
+);
+
+-- ---------------------------------------------------------------------------
+-- Nobody can edit the audit log, their own role or any table directly
+-- ---------------------------------------------------------------------------
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub": "22222222-2222-2222-2222-222222222222", "role": "authenticated"}', true);
+
+select throws_ok(
+  $$ update public.audit_log set detail = 'changed' $$,
+  '42501', null,
+  'A signed in user cannot update the audit log'
+);
+
+select throws_ok(
+  $$ delete from public.audit_log $$,
+  '42501', null,
+  'A signed in user cannot delete from the audit log'
+);
+
+select throws_ok(
+  $$ insert into public.audit_log (action, detail) values ('fake', 'fake') $$,
+  '42501', null,
+  'A signed in user cannot add to the audit log'
+);
+
+select throws_ok(
+  $$ update public.profiles set role = 'planner' where id = '22222222-2222-2222-2222-222222222222' $$,
+  '42501', null,
+  'A director cannot change their own role'
+);
+
+select set_config('request.jwt.claims', '{"sub": "11111111-1111-1111-1111-111111111111", "role": "authenticated"}', true);
+
+select throws_ok(
+  $$ update public.profiles set role = 'director' where id = '11111111-1111-1111-1111-111111111111' $$,
+  '42501', null,
+  'A planner cannot change their own role'
+);
+
+select throws_ok(
+  $$ update public.sites set stage = 'build' $$,
+  '42501', null,
+  'A signed in user cannot change a site directly'
+);
+
+select throws_ok(
+  $$ update public.gate_checks set done = true $$,
+  '42501', null,
+  'A signed in user cannot change a gate check directly'
+);
+
+select is(
+  (select count(*)::int from public.profiles),
+  1,
+  'A signed in user can read only their own profile'
+);
+
+select ok(
+  (select count(*) from public.sites) > 0
+    and (select count(*) from public.gate_checks) > 0
+    and (select count(*) from public.audit_log) > 0,
+  'A signed in user can read sites, gate checks and the audit log'
+);
+
+-- ---------------------------------------------------------------------------
+-- Anonymous users can read nothing and run nothing
+-- ---------------------------------------------------------------------------
+
+reset role;
+set local role anon;
+select set_config('request.jwt.claims', '{"role": "anon"}', true);
+
+select throws_ok($$ select * from public.sites $$, '42501', null, 'Anonymous users cannot read sites');
+select throws_ok($$ select * from public.gate_checks $$, '42501', null, 'Anonymous users cannot read gate checks');
+select throws_ok($$ select * from public.audit_log $$, '42501', null, 'Anonymous users cannot read the audit log');
+select throws_ok($$ select * from public.profiles $$, '42501', null, 'Anonymous users cannot read profiles');
+select throws_ok(
+  $$ select public.approve_gate('aaaaaaaa-0000-0000-0000-000000000001') $$,
+  '42501', null,
+  'Anonymous users cannot run approve_gate'
+);
+select throws_ok(
+  $$ select public.set_gate_check('bbbbbbbb-0000-0000-0000-000000000001', false) $$,
+  '42501', null,
+  'Anonymous users cannot run set_gate_check'
+);
+
+-- ---------------------------------------------------------------------------
+-- Each function's search_path is locked
+-- ---------------------------------------------------------------------------
+
+reset role;
+
+select is(
+  (select count(*)::int from pg_proc
+   where pronamespace = 'public'::regnamespace
+     and proname in ('set_gate_check', 'approve_gate', 'handle_new_user')
+     and 'search_path=""' = any (proconfig)),
+  3,
+  'Every function has a locked search_path'
+);
+
+select * from finish();
+
+rollback;
