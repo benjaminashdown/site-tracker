@@ -7,13 +7,43 @@ A small demo app that tracks housing sites through 4 stages: **Land, Planning, T
 - A **Director** can approve a gate once every check for the stage is done. This moves the site to the next stage.
 - Every change, and every refused attempt, is recorded in the audit log.
 
-This release is the foundation: sign in, a home page showing your name and role, and the database. The board and site pages come next.
+## Screens
+
+Every signed in page has a header with **Site tracker** (a link to the board), your name and role, and a **Sign out** button. The **Demo data** label sits above it on every page.
+
+### Board (`/`)
+
+4 columns in stage order: Land, Planning, Technical, Build. Each column shows how many sites it holds, or "No sites" when it is empty. Each site is a card with its name, area and number of homes, and how many of its current stage checks are done, for example "2 of 4 checks done". Build cards show no check count, as Build has no gate. The whole card links to the site page. Columns stack on a phone and sit side by side on a wider screen.
+
+### Site page (`/sites/[id]`)
+
+- The site's name, area, homes and current stage, with a link back to the board.
+- **Gate panel**, headed for example "Gate: Planning to Technical". It lists the current stage's checks as tick boxes, in alphabetical order. Planners and directors can both tick and untick.
+- **Approve gate** button, shown to both roles even when checks are open. This is deliberate: the page does not check the role or the checks. The database decides and the page shows its answer. The button only stops responding while a request is running.
+- Success and refusal messages appear under the button. They are announced to screen readers and stay until the next action. If a request fails, a plain message is shown, never the raw error.
+- A site in Build shows "This site is in Build. There are no more gates to approve."
+- **Audit log** panel: the latest 20 entries for the site, newest first. Each shows what happened, who did it, their role, and the date and time in UK format and UK time. Refused attempts are marked with a **Refused** label as well as a red border.
+- An unknown or badly formed id shows a friendly "Site not found" page.
+
+### How changes are made
+
+The tick boxes and the approve button call server actions in `app/(signed-in)/sites/[id]/actions.ts`. These check the ids are valid uuids on the server, then call `set_gate_check` or `approve_gate`. Nothing else writes data. After each action the site page and the board are refreshed, so the tick boxes, stage and audit log show the latest data without reloading the page.
+
+### Where the code is
+
+| Path | What it is |
+| --- | --- |
+| `app/(signed-in)/layout.tsx` | Header for every signed in page. Sends signed out users to sign in. |
+| `app/(signed-in)/page.tsx` | Board. |
+| `app/(signed-in)/sites/[id]/` | Site page, gate panel, server actions and the site not found page. |
+| `app/not-found.tsx` | Not found page for any other unknown address. |
+| `lib/` | Stage and role labels, id checks, UK date format, the current user and the Supabase clients. |
 
 ## How the parts fit together
 
 | Part | Where | What it does |
 | --- | --- | --- |
-| Web app | `app/`, `lib/`, `proxy.ts` | Next.js (App Router). Signs users in with email and password using cookies. `proxy.ts` refreshes the session on every request and sends signed out users to `/sign-in`. |
+| Web app | `app/`, `lib/`, `proxy.ts` | Next.js (App Router). The board and site pages are described under [Screens](#screens). Signs users in with email and password using cookies. `proxy.ts` refreshes the session on every request and sends signed out users to `/sign-in`. |
 | Database | `supabase/migrations/` | Tables, Row Level Security, grants and the 2 functions that change data. |
 | Sample data | `supabase/seed.sql` | 5 made up sites with gate checks. Safe to run more than once. |
 | Demo reset | `supabase/reset-demo.sql` | Run by hand in the SQL editor to put the 5 sample sites and their checks back to the starting state and clear the audit log. Users and profiles are not touched. |
@@ -59,9 +89,11 @@ update public.profiles set role = 'director' where id = '<user id>';
 ## Hosted project set up
 
 1. Create a Supabase project. In Authentication settings, turn off "Allow new users to sign up".
-2. Connect this repo with Supabase's GitHub integration (Project settings, Integrations). Point it at the `supabase` folder and turn on deploying to production from the `main` branch. Supabase then applies new migrations whenever `main` is updated.
+2. Connect this repo with Supabase's GitHub integration (Project settings, Integrations). Set the working directory to `.` (the folder that contains `supabase/`) and turn on deploying to production from the `main` branch. Supabase then applies new migrations whenever `main` is updated.
 3. Once the first migrations have deployed, run `supabase/seed.sql` in the SQL editor to add the sample data.
 4. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in your hosting provider.
+
+The app and the database both run in London: Vercel functions use the `lhr1` region, set in `vercel.json`.
 
 ## How a release works
 
