@@ -6,7 +6,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(42);
+select plan(44);
 
 -- ---------------------------------------------------------------------------
 -- Setup, as the database owner
@@ -327,6 +327,25 @@ select is(
      and 'search_path=""' = any (proconfig)),
   3,
   'Every function has a locked search_path'
+);
+
+-- ---------------------------------------------------------------------------
+-- Guard: app users can run only the 2 gate functions in public
+-- ---------------------------------------------------------------------------
+
+select is_empty(
+  $$ select p.oid::regprocedure::text from pg_proc p
+     where p.pronamespace = 'public'::regnamespace
+       and has_function_privilege('anon', p.oid, 'execute') $$,
+  'Anonymous users cannot run any function in public'
+);
+
+select set_eq(
+  $$ select p.proname::text from pg_proc p
+     where p.pronamespace = 'public'::regnamespace
+       and has_function_privilege('authenticated', p.oid, 'execute') $$,
+  array['set_gate_check', 'approve_gate'],
+  'Signed in users can run only set_gate_check and approve_gate in public'
 );
 
 -- ---------------------------------------------------------------------------

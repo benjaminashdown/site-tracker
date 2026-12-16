@@ -2,7 +2,11 @@
 
 One line per release, newest first.
 
-## 0.2.0 (not yet released)
+## 0.2.1 (released 2026-12-16)
+
+- Security: app users can no longer run `rls_auto_enable()` on hosted projects, and database tests check that app users can run only `set_gate_check` and `approve_gate`.
+
+## 0.2.0 (released 2026-12-16)
 
 - Board and site pages: header with name, role and sign out; board by stage with check counts; site page with gate checks, approve gate, messages and audit log; not found pages.
 - Vercel functions run in London (`lhr1`) to match the database.
