@@ -2,6 +2,10 @@
 
 One line per release, newest first.
 
+## 0.2.2 (released 2026-12-16)
+
+- Tests: a planner is refused when every check is done, and each gate refusal test checks the reason, not just the refusal.
+
 ## 0.2.1 (released 2026-12-16)
 
 - Security: app users can no longer run `rls_auto_enable()` on hosted projects, and database tests check that app users can run only `set_gate_check` and `approve_gate`.
