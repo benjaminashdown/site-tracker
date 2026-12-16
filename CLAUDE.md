@@ -10,7 +10,7 @@ These rules apply to every change in this repo, by people and by coding agents.
 - **Change the database with a new migration.** Never edit a migration that has been merged.
 - **No secrets in the repo.** No keys, passwords or demo logins. The app only uses the Supabase URL and publishable key. It must never need the secret or service role key. Real values live in `.env.local`, which is not committed.
 - **Made up data only.** Never use real company, people or site names.
-- **Add a line to `CHANGELOG.md` for every release.**
+- **Add a line to `CHANGELOG.md` for every release.** Put the release date in the same pull request as the change, so it is right when it merges.
 
 ## Checks to run before pushing
 
