@@ -89,9 +89,11 @@ update public.profiles set role = 'director' where id = '<user id>';
 ## Hosted project set up
 
 1. Create a Supabase project. In Authentication settings, turn off "Allow new users to sign up".
-2. Connect this repo with Supabase's GitHub integration (Project settings, Integrations). Point it at the `supabase` folder and turn on deploying to production from the `main` branch. Supabase then applies new migrations whenever `main` is updated.
+2. Connect this repo with Supabase's GitHub integration (Project settings, Integrations). Set the working directory to `.` (the folder that contains `supabase/`) and turn on deploying to production from the `main` branch. Supabase then applies new migrations whenever `main` is updated.
 3. Once the first migrations have deployed, run `supabase/seed.sql` in the SQL editor to add the sample data.
 4. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in your hosting provider.
+
+The app and the database both run in London: Vercel functions use the `lhr1` region, set in `vercel.json`.
 
 ## How a release works
 

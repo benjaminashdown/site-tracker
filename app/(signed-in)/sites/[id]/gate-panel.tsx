@@ -111,13 +111,33 @@ export function GatePanel({ siteId, stage, checks }: { siteId: string; stage: St
       <div role="alert" className="empty:hidden">
         {result && result.kind !== "success" ? (
           <p className="mt-4 rounded-md border-l-4 border-red-700 bg-red-50 px-4 py-3 text-red-900">
-            <strong className="font-semibold">
-              {result.kind === "refused" ? "Not allowed. " : "Not saved. "}
-            </strong>
-            {result.message}
+            <RefusalText result={result} />
           </p>
         ) : null}
       </div>
     </section>
+  );
+}
+
+// The database's refusals already start with "Refused:", so that word is made
+// bold rather than adding another label. Errors get a "Not saved." label.
+function RefusalText({ result }: { result: ActionResult }) {
+  const prefix = "Refused:";
+  if (result.kind === "refused" && result.message.startsWith(prefix)) {
+    return (
+      <>
+        <strong className="font-semibold">{prefix}</strong>
+        {result.message.slice(prefix.length)}
+      </>
+    );
+  }
+  if (result.kind === "refused") {
+    return <>{result.message}</>;
+  }
+  return (
+    <>
+      <strong className="font-semibold">Not saved. </strong>
+      {result.message}
+    </>
   );
 }
