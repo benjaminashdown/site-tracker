@@ -7,14 +7,14 @@ export type Database = {
           Tables: {
             "audit_log": {
                   Row: {
-                    "action": string,"created_at": string,"detail": string,"id": number,"site_id": string | null,"user_id": string | null
+                    "action": string,"created_at": string,"detail": string,"id": number,"site_id": string | null,"user_id": string | null,"user_name": string,"user_role": Database["public"]['Enums']["app_role"]
                   }
                   ComputedFields: never
                   Insert: {
-                    "action": string,"created_at"?: string,"detail": string,"id"?: never,"site_id"?: string | null,"user_id"?: string | null
+                    "action": string,"created_at"?: string,"detail": string,"id"?: never,"site_id"?: string | null,"user_id"?: string | null,"user_name": string,"user_role": Database["public"]['Enums']["app_role"]
                   }
                   Update: {
-                    "action"?: string,"created_at"?: string,"detail"?: string,"id"?: never,"site_id"?: string | null,"user_id"?: string | null
+                    "action"?: string,"created_at"?: string,"detail"?: string,"id"?: never,"site_id"?: string | null,"user_id"?: string | null,"user_name"?: string,"user_role"?: Database["public"]['Enums']["app_role"]
                   }
                   Relationships: [
                     {

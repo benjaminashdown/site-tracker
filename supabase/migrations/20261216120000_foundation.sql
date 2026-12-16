@@ -58,8 +58,13 @@ create index gate_checks_site_stage_idx on public.gate_checks (site_id, stage);
 create table public.audit_log (
   id bigint generated always as identity primary key,
   -- Null only when an attempt named a site or check that does not exist.
-  site_id uuid references public.sites (id) on delete cascade,
+  -- Restrict: a site with history cannot be deleted.
+  site_id uuid references public.sites (id) on delete restrict,
   user_id uuid references public.profiles (id) on delete set null,
+  -- Copied from the profile at the time of the action. Users can only read
+  -- their own profile, so this is how the log shows who did something.
+  user_name text not null,
+  user_role public.app_role not null,
   action text not null,
   detail text not null,
   created_at timestamptz not null default now()
@@ -116,6 +121,9 @@ grant select on table public.profiles, public.sites, public.gate_checks, public.
 
 -- Stop future tables, sequences and functions in public being exposed
 -- automatically. Each new object must be granted explicitly.
+-- Postgres lets PUBLIC run every new function unless this is revoked for the
+-- whole database; "in schema" alone cannot remove that built in right.
+alter default privileges revoke execute on functions from public;
 alter default privileges in schema public
   revoke all on tables from public, anon, authenticated;
 alter default privileges in schema public
@@ -161,12 +169,14 @@ set search_path = ''
 as $$
 declare
   v_user_id uuid := auth.uid();
+  v_profile public.profiles%rowtype;
   v_check public.gate_checks%rowtype;
   v_site public.sites%rowtype;
   v_message text;
 begin
-  if v_user_id is null
-     or not exists (select 1 from public.profiles where id = v_user_id) then
+  select * into v_profile from public.profiles where id = v_user_id;
+
+  if v_user_id is null or v_profile.id is null then
     -- Cannot be logged against a user. Only reachable with a broken session.
     return jsonb_build_object('ok', false, 'message', 'You need to be signed in.');
   end if;
@@ -175,8 +185,8 @@ begin
 
   if not found then
     v_message := 'Check not found.';
-    insert into public.audit_log (site_id, user_id, action, detail)
-    values (null, v_user_id, 'set_gate_check_refused', v_message);
+    insert into public.audit_log (site_id, user_id, user_name, user_role, action, detail)
+    values (null, v_user_id, v_profile.full_name, v_profile.role, 'set_gate_check_refused', v_message);
     return jsonb_build_object('ok', false, 'message', v_message);
   end if;
 
@@ -187,8 +197,8 @@ begin
       'Refused: "%s" belongs to the %s stage but the site is in %s.',
       v_check.label, v_check.stage, v_site.stage
     );
-    insert into public.audit_log (site_id, user_id, action, detail)
-    values (v_site.id, v_user_id, 'set_gate_check_refused', v_message);
+    insert into public.audit_log (site_id, user_id, user_name, user_role, action, detail)
+    values (v_site.id, v_user_id, v_profile.full_name, v_profile.role, 'set_gate_check_refused', v_message);
     return jsonb_build_object('ok', false, 'message', v_message);
   end if;
 
@@ -202,8 +212,8 @@ begin
     '"%s" marked as %s.',
     v_check.label, case when p_done then 'done' else 'not done' end
   );
-  insert into public.audit_log (site_id, user_id, action, detail)
-  values (v_site.id, v_user_id, 'set_gate_check', v_message);
+  insert into public.audit_log (site_id, user_id, user_name, user_role, action, detail)
+  values (v_site.id, v_user_id, v_profile.full_name, v_profile.role, 'set_gate_check', v_message);
 
   return jsonb_build_object('ok', true, 'message', v_message);
 end;
@@ -225,16 +235,16 @@ set search_path = ''
 as $$
 declare
   v_user_id uuid := auth.uid();
-  v_role public.app_role;
+  v_profile public.profiles%rowtype;
   v_site public.sites%rowtype;
   v_total integer;
   v_open integer;
   v_next public.site_stage;
   v_message text;
 begin
-  select role into v_role from public.profiles where id = v_user_id;
+  select * into v_profile from public.profiles where id = v_user_id;
 
-  if v_user_id is null or v_role is null then
+  if v_user_id is null or v_profile.id is null then
     -- Cannot be logged against a user. Only reachable with a broken session.
     return jsonb_build_object('ok', false, 'message', 'You need to be signed in.');
   end if;
@@ -243,12 +253,12 @@ begin
 
   if not found then
     v_message := 'Site not found.';
-    insert into public.audit_log (site_id, user_id, action, detail)
-    values (null, v_user_id, 'approve_gate_refused', v_message);
+    insert into public.audit_log (site_id, user_id, user_name, user_role, action, detail)
+    values (null, v_user_id, v_profile.full_name, v_profile.role, 'approve_gate_refused', v_message);
     return jsonb_build_object('ok', false, 'message', v_message);
   end if;
 
-  if v_role <> 'director' then
+  if v_profile.role <> 'director' then
     v_message := 'Refused: only a director can approve a gate.';
   elsif v_site.stage = 'build' then
     v_message := 'Refused: the site is already in Build.';
@@ -269,8 +279,8 @@ begin
   end if;
 
   if v_message is not null then
-    insert into public.audit_log (site_id, user_id, action, detail)
-    values (v_site.id, v_user_id, 'approve_gate_refused', v_message);
+    insert into public.audit_log (site_id, user_id, user_name, user_role, action, detail)
+    values (v_site.id, v_user_id, v_profile.full_name, v_profile.role, 'approve_gate_refused', v_message);
     return jsonb_build_object('ok', false, 'message', v_message, 'stage', v_site.stage);
   end if;
 
@@ -280,8 +290,8 @@ begin
   update public.sites set stage = v_next where id = v_site.id;
 
   v_message := format('Gate approved: %s moved to %s.', v_site.stage, v_next);
-  insert into public.audit_log (site_id, user_id, action, detail)
-  values (v_site.id, v_user_id, 'approve_gate', v_message);
+  insert into public.audit_log (site_id, user_id, user_name, user_role, action, detail)
+  values (v_site.id, v_user_id, v_profile.full_name, v_profile.role, 'approve_gate', v_message);
 
   return jsonb_build_object('ok', true, 'message', v_message, 'stage', v_next);
 end;

@@ -6,7 +6,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(36);
+select plan(42);
 
 -- ---------------------------------------------------------------------------
 -- Setup, as the database owner
@@ -96,6 +96,14 @@ select is(
      and user_id = '11111111-1111-1111-1111-111111111111'),
   1,
   'The planner''s refused approval is in the audit log'
+);
+
+select results_eq(
+  $$ select user_name, user_role from public.audit_log
+     where action = 'approve_gate_refused'
+       and user_id = '11111111-1111-1111-1111-111111111111' $$,
+  $$ values ('Test Planner', 'planner'::public.app_role) $$,
+  'A refusal records the user''s name and role at the time'
 );
 
 select is(
@@ -195,6 +203,28 @@ select is(
      and user_id = '22222222-2222-2222-2222-222222222222'),
   1,
   'The approval is in the audit log'
+);
+
+select results_eq(
+  $$ select user_name, user_role from public.audit_log
+     where action = 'approve_gate'
+       and site_id = 'aaaaaaaa-0000-0000-0000-000000000001' $$,
+  $$ values ('Test Director', 'director'::public.app_role) $$,
+  'An approval records the user''s name and role at the time'
+);
+
+select is(
+  (select count(*)::int from public.audit_log
+   where site_id = 'aaaaaaaa-0000-0000-0000-000000000001'
+     and (user_name is null or user_role is null)),
+  0,
+  'Every audit entry has a user name and role'
+);
+
+select throws_ok(
+  $$ delete from public.sites where id = 'aaaaaaaa-0000-0000-0000-000000000001' $$,
+  '23503', null,
+  'A site with audit history cannot be deleted'
 );
 
 -- ---------------------------------------------------------------------------
@@ -298,6 +328,32 @@ select is(
   3,
   'Every function has a locked search_path'
 );
+
+-- ---------------------------------------------------------------------------
+-- A new function is not runnable by app users until it is granted
+-- ---------------------------------------------------------------------------
+
+create function public.throwaway_test_function()
+returns integer
+language sql
+as $$ select 1 $$;
+
+set local role anon;
+select throws_ok(
+  $$ select public.throwaway_test_function() $$,
+  '42501', null,
+  'Anonymous users cannot run a new function that has not been granted'
+);
+
+reset role;
+set local role authenticated;
+select throws_ok(
+  $$ select public.throwaway_test_function() $$,
+  '42501', null,
+  'Signed in users cannot run a new function that has not been granted'
+);
+
+reset role;
 
 select * from finish();
 

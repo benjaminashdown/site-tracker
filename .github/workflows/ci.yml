@@ -44,3 +44,5 @@ jobs:
         run: supabase db start
       - name: Run database tests
         run: supabase test db
+      - name: Check the demo reset script
+        run: bash scripts/test-reset-demo.sh
