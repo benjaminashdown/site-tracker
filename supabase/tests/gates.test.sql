@@ -6,7 +6,7 @@ begin;
 
 create extension if not exists pgtap with schema extensions;
 
-select plan(44);
+select plan(50);
 
 -- ---------------------------------------------------------------------------
 -- Setup, as the database owner
@@ -71,10 +71,18 @@ select is(
 
 select set_config('request.jwt.claims', '{"sub": "22222222-2222-2222-2222-222222222222", "role": "authenticated"}', true);
 
+select public.approve_gate('aaaaaaaa-0000-0000-0000-000000000001') as director_open_checks \gset
+
 select is(
-  (public.approve_gate('aaaaaaaa-0000-0000-0000-000000000001') ->> 'ok')::boolean,
+  (:'director_open_checks'::jsonb ->> 'ok')::boolean,
   false,
   'A director cannot approve a gate with incomplete checks'
+);
+
+select is(
+  :'director_open_checks'::jsonb ->> 'message',
+  'Refused: 2 of 2 checks for the land stage are not done.',
+  'A director is refused because the checks are not done'
 );
 
 select is(
@@ -129,10 +137,18 @@ select is(
   'A planner can tick a check on the current stage'
 );
 
+select public.set_gate_check('bbbbbbbb-0000-0000-0000-000000000003', true) as wrong_stage_check \gset
+
 select is(
-  (public.set_gate_check('bbbbbbbb-0000-0000-0000-000000000003', true) ->> 'ok')::boolean,
+  (:'wrong_stage_check'::jsonb ->> 'ok')::boolean,
   false,
   'A check for a different stage is refused'
+);
+
+select is(
+  :'wrong_stage_check'::jsonb ->> 'message',
+  'Refused: "Later check" belongs to the technical stage but the site is in land.',
+  'A check for a different stage is refused because of the stage'
 );
 
 select is(
@@ -164,6 +180,27 @@ select is(
 );
 
 -- ---------------------------------------------------------------------------
+-- A planner cannot approve a gate, even when every check is done
+-- ---------------------------------------------------------------------------
+
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub": "11111111-1111-1111-1111-111111111111", "role": "authenticated"}', true);
+
+select is(
+  public.approve_gate('aaaaaaaa-0000-0000-0000-000000000001') ->> 'message',
+  'Refused: only a director can approve a gate.',
+  'A planner cannot approve a gate when every check is done, because they are not a director'
+);
+
+select is(
+  (select stage from public.sites where id = 'aaaaaaaa-0000-0000-0000-000000000001'),
+  'land'::public.site_stage,
+  'The site stays in Land after a planner tries to approve with every check done'
+);
+
+reset role;
+
+-- ---------------------------------------------------------------------------
 -- A director can approve when every check is done
 -- ---------------------------------------------------------------------------
 
@@ -182,16 +219,32 @@ select is(
   'The site moves to Planning'
 );
 
+select public.approve_gate('aaaaaaaa-0000-0000-0000-000000000001') as director_no_checks \gset
+
 select is(
-  (public.approve_gate('aaaaaaaa-0000-0000-0000-000000000001') ->> 'ok')::boolean,
+  (:'director_no_checks'::jsonb ->> 'ok')::boolean,
   false,
   'A director cannot approve a stage that has no checks'
 );
 
 select is(
-  (public.approve_gate('aaaaaaaa-0000-0000-0000-000000000002') ->> 'ok')::boolean,
+  :'director_no_checks'::jsonb ->> 'message',
+  'Refused: the planning stage has no checks.',
+  'A director is refused because the stage has no checks'
+);
+
+select public.approve_gate('aaaaaaaa-0000-0000-0000-000000000002') as director_in_build \gset
+
+select is(
+  (:'director_in_build'::jsonb ->> 'ok')::boolean,
   false,
   'A director cannot approve a site that is already in Build'
+);
+
+select is(
+  :'director_in_build'::jsonb ->> 'message',
+  'Refused: the site is already in Build.',
+  'A director is refused because the site is already in Build'
 );
 
 reset role;
