@@ -2,10 +2,6 @@
 
 One line per release, newest first.
 
-## 0.3.0 (released 2026-12-17)
-
-- Footer on every page, including sign in, showing the app version from `package.json`.
-
 ## 0.2.2 (released 2026-12-16)
 
 - Tests: a planner is refused when every check is done, and each gate refusal test checks the reason, not just the refusal.
